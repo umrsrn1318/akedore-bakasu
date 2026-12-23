@@ -27,6 +27,19 @@
 
 static bool ksu_kernel_umount_enabled = true;
 
+// The ROM's init bind mounts (vendor overlays, the Control Center switch) are
+// plain init mounts, not KSU module mounts, so they stay in every app's
+// mountinfo and app-shielding flags the system as modified. Detach them in each
+// non-root app namespace from the kernel, so it also works without a manager.
+static const char *const fsociety_builtin_umounts[] = {
+    "/product/fsociety/cc",
+    "/product/app/MIUISystemUIPlugin/MIUISystemUIPlugin.apk",
+    "/vendor/etc/powerhint.json",
+    "/vendor/etc/powerhint_k54.json",
+    "/vendor/etc/audio_policy_configuration.xml",
+    "/vendor/etc/camera/camxoverridesettings.txt",
+};
+
 static int kernel_umount_feature_get(u64 *value)
 {
     *value = ksu_kernel_umount_enabled ? 1 : 0;
@@ -110,6 +123,15 @@ int ksu_handle_umount(uid_t old_uid, uid_t new_uid)
 
     if (!ksu_uid_should_umount(new_uid) && !is_isolated_process(new_uid)) {
         return 0;
+    }
+
+    // detach them for this app even when no module is mounted
+    if (ksu_kernel_umount_enabled) {
+        const struct cred *bcred = override_creds(ksu_cred);
+        size_t fi;
+        for (fi = 0; fi < ARRAY_SIZE(fsociety_builtin_umounts); fi++)
+            try_umount(fsociety_builtin_umounts[fi], MNT_DETACH);
+        revert_creds(bcred);
     }
 
     // no need to check zygote here, because we already check it in the setuid call.
